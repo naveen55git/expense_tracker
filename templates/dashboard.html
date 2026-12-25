@@ -52,7 +52,7 @@
           </form>
         </div>
 
-        <div class="card shadow-sm p-3">
+        <div class="card shadow-sm p-3 mb-4">
           <h6 class="mb-3">Add Expense</h6>
           <form id="expense-form">
             <div class="mb-2">
@@ -76,15 +76,37 @@
             <button type="submit" class="btn btn-primary w-100">Save Expense</button>
           </form>
         </div>
+
+        <!-- CSV Import Card -->
+        <div class="card shadow-sm p-3">
+          <h6 class="mb-2">Import Expenses (CSV)</h6>
+          <p class="text-muted small mb-2">
+            Columns: <code>date, description, amount</code> (optional: <code>category</code>).
+          </p>
+          <form id="csv-upload-form">
+            <div class="mb-2">
+              <input type="file" id="csv-file" class="form-control form-control-sm" accept=".csv" required />
+            </div>
+            <button type="submit" id="csv-upload-btn" class="btn btn-outline-primary btn-sm w-100">
+              Upload CSV
+            </button>
+          </form>
+          <div id="csv-status" class="small mt-2"></div>
+        </div>
       </div>
 
       <!-- Right Column: Expenses Table + Analytics -->
       <div class="col-lg-8">
         <div class="card shadow-sm p-3 mb-4">
-          <h6 class="mb-3">Recent Expenses</h6>
-          <div class="table-responsive">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h6 class="mb-0">Recent Expenses</h6>
+            <button id="export-csv-btn" class="btn btn-outline-success btn-sm" onclick="exportCSV()">
+              Export CSV
+            </button>
+          </div>
+          <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
             <table class="table table-hover align-middle mb-0">
-              <thead>
+              <thead class="table-light sticky-top" style="z-index: 1;">
                 <tr>
                   <th>Date</th>
                   <th>Description</th>
@@ -308,6 +330,97 @@
       document.getElementById('exp-amount').value = '';
       loadDashboard();
     });
+
+    document.getElementById('csv-upload-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fileInput = document.getElementById('csv-file');
+      const statusEl = document.getElementById('csv-status');
+      const uploadBtn = document.getElementById('csv-upload-btn');
+
+      if (!fileInput.files.length) return;
+
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = 'Uploading...';
+      statusEl.innerHTML = '';
+
+      try {
+        // Do NOT set Content-Type manually for FormData
+        const res = await fetch('/api/expenses/upload-csv/', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+          },
+          body: formData,
+        });
+
+        if (res.status === 401) {
+          localStorage.removeItem('access_token');
+          window.location.href = '/login/';
+          return;
+        }
+
+        const data = await res.json();
+        if (res.ok) {
+          statusEl.innerHTML = `<div class="text-success">Imported ${data.created_count} row(s)${data.skipped_count ? `, skipped ${data.skipped_count}` : ''}.</div>`;
+          if (data.errors && data.errors.length) {
+            statusEl.innerHTML += `<ul class="text-danger ps-3 mb-0 mt-1">${data.errors.map((err) => `<li>${err}</li>`).join('')}</ul>`;
+          }
+          fileInput.value = '';
+          loadDashboard();
+        } else {
+          statusEl.innerHTML = `<div class="text-danger">${data.error || 'Upload failed.'}</div>`;
+        }
+      } catch (err) {
+        statusEl.innerHTML = `<div class="text-danger">Network error during upload.</div>`;
+      } finally {
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = 'Upload CSV';
+      }
+    });
+
+    async function exportCSV() {
+      const btn = document.getElementById('export-csv-btn');
+      btn.disabled = true;
+      btn.textContent = 'Exporting...';
+
+      try {
+        const res = await fetch('/api/expenses/export-csv/', {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+          },
+        });
+
+        if (res.status === 401) {
+          localStorage.removeItem('access_token');
+          window.location.href = '/login/';
+          return;
+        }
+
+        if (!res.ok) {
+          alert('Failed to export CSV.');
+          return;
+        }
+
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'expenses_export.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+      } catch (err) {
+        alert('Network error while exporting CSV.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Export CSV';
+      }
+    }
 
     async function deleteExpense(id) {
       await apiFetch(`/api/expenses/${id}/`, { method: 'DELETE' });
